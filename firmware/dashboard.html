@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Кліматична станція ESP32</title>
+<style>
+  :root {
+    font: 16px system-ui, sans-serif;
+    color: #1d302b;
+    background: #f0f4ef;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: min(calc(100% - 2rem), 64rem); margin: auto; padding: 1.75rem 0; }
+  header, footer, .trend-heading, .alert { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  header { border-bottom: 1px solid #d3ded5; padding-bottom: .85rem; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(1.25rem, 4vw, 1.75rem); line-height: 1.2; }
+  h2 { font-size: 1rem; }
+  .muted, .metric-label { color: #4c635a; }
+  .status { display: inline-flex; align-items: center; gap: .45rem; font-size: .875rem; }
+  .status::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: #a56b27; }
+  .status[data-online="true"]::before { background: #26825c; }
+  .metrics { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: .75rem; margin: 1.25rem 0; }
+  .card, .trend, .alert { background: #fff; border: 1px solid #d3ded5; border-radius: 1rem; padding: 1rem; }
+  .primary { background: #173e34; color: #fff; border-color: #173e34; }
+  .primary .metric-label { color: #c5e0d5; }
+  .metric-value { display: block; font-size: clamp(1.8rem, 5vw, 3rem); letter-spacing: -.07em; font-weight: 700; line-height: 1.1; margin-top: .5rem; font-variant-numeric: tabular-nums; }
+  .trend-heading { margin-bottom: .75rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: .35rem; }
+  button { border: 1px solid #d3ded5; background: #fff; color: inherit; border-radius: .5rem; padding: .4rem .65rem; font: inherit; font-size: .82rem; cursor: pointer; }
+  button[aria-pressed="true"] { background: #dcece2; border-color: #bad3c3; }
+  button:focus-visible, a:focus-visible { outline: 2px solid #26825c; outline-offset: 2px; }
+  canvas { display: block; width: 100%; height: 11rem; }
+  .trend .muted, footer { font-size: .82rem; }
+  .alert { margin-top: .75rem; }
+  .alert h2 { margin-bottom: .3rem; }
+  .alert[data-active="true"] { background: #fff1e7; border-color: #dcac98; }
+  footer { padding: 1rem .1rem; }
+  a { color: #245b48; text-underline-offset: .2em; }
+  @media (max-width: 36rem) {
+    .metrics { grid-template-columns: 1fr 1fr; }
+    .primary { grid-column: 1 / -1; }
+    main { padding-top: 1rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Кліматична станція</h1>
+    <p class="status muted" id="connection" role="status">З’єднання зі станцією…</p>
+  </header>
+
+  <section class="metrics" aria-label="Поточні показники">
+    <article class="card primary">
+      <h2 class="metric-label">Температура</h2>
+      <output class="metric-value" id="temperature">—</output>
+    </article>
+    <article class="card">
+      <h2 class="metric-label">Вологість</h2>
+      <output class="metric-value" id="humidity">—</output>
+    </article>
+    <article class="card">
+      <h2 class="metric-label">Відносне світло</h2>
+      <output class="metric-value" id="light">—</output>
+    </article>
+  </section>
+
+  <section class="trend" aria-labelledby="trend-title">
+    <div class="trend-heading">
+      <h2 id="trend-title">Історія вимірювань</h2>
+      <div class="controls" role="group" aria-label="Показник на графіку">
+        <button type="button" data-metric="temperature" aria-pressed="true">Температура</button>
+        <button type="button" data-metric="humidity" aria-pressed="false">Вологість</button>
+        <button type="button" data-metric="light" aria-pressed="false">Світло</button>
+      </div>
+    </div>
+    <canvas id="chart" role="img" aria-label="Графік температури"></canvas>
+    <p class="muted" id="trend-range">Очікуємо вимірювання</p>
+  </section>
+
+  <section class="alert" id="alarm" aria-labelledby="alarm-title">
+    <div>
+      <h2 id="alarm-title">Температурна сигналізація</h2>
+      <p class="muted">Поріг <strong id="limit">—</strong></p>
+    </div>
+    <p id="alert">LED —</p>
+  </section>
+
+  <footer>
+    <p class="muted" id="last-seen">Останнє оновлення —</p>
+    <a href="/readings">Дані у JSON</a>
+  </footer>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const metrics = {
+    temperature: { field: "temperature_c", name: "температури", unit: "°C" },
+    humidity: { field: "humidity_percent", name: "вологості", unit: "%" },
+    light: { field: "light_percent", name: "відносного світла", unit: "%" },
+  };
+  const buttons = document.querySelectorAll("[data-metric]");
+  const chart = byId("chart");
+  const points = [];
+  let metric = "temperature";
+
+  function format(value, unit) {
+    return Number.isFinite(value) ? value + " " + unit : "—";
+  }
+
+  function renderChart() {
+    const width = chart.clientWidth;
+    const height = chart.clientHeight;
+    if (!width || !height) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    chart.width = width * ratio;
+    chart.height = height * ratio;
+    const ctx = chart.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(ratio, ratio);
+
+    const { field, name, unit } = metrics[metric];
+    chart.setAttribute("aria-label", "Графік " + name);
+    const values = points.map((point) => point[field]).filter(Number.isFinite);
+    const note = byId("trend-range");
+    if (!values.length) {
+      note.textContent = "Очікуємо вимірювання";
+      return;
+    }
+
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const span = Math.max(high - low, 1);
+    const bottom = height - 9;
+    const top = 9;
+    ctx.strokeStyle = "#dce7df";
+    for (let row = 0; row <= 4; row += 1) {
+      const y = top + (bottom - top) * row / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    const last = points[points.length - 1].time;
+    const windowMs = Math.max(last - points[0].time, 2000);
+    let connected = false;
+    ctx.strokeStyle = "#28765b";
+    ctx.fillStyle = "#28765b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const point of points) {
+      const value = point[field];
+      if (!Number.isFinite(value)) {
+        connected = false;
+        continue;
+      }
+      const x = 4 + (width - 8) * (1 - (last - point.time) / windowMs);
+      const y = low === high ? height / 2 : bottom - (bottom - top) * (value - low) / span;
+      if (connected) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+      ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      connected = true;
+    }
+    ctx.stroke();
+    note.textContent = "Мін. " + format(low, unit) + " · Макс. " + format(high, unit);
+  }
+
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      metric = button.dataset.metric;
+      for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
+      renderChart();
+    });
+  }
+  window.addEventListener("resize", renderChart);
+
+  function showStatus(online) {
+    const status = byId("connection");
+    const message = online ? "Станція на зв’язку" : "Зв’язок втрачено. Повторна спроба…";
+    status.dataset.online = String(online);
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  async function refresh() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    try {
+      const response = await fetch("/readings", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const readings = await response.json();
+      for (const [id, {field, unit}] of Object.entries(metrics)) {
+        byId(id).textContent = format(readings[field], unit);
+      }
+      byId("limit").textContent = format(readings.temperature_limit_c, "°C");
+      byId("alert").textContent = readings.alert_active ? "LED світиться" : "LED вимкнений";
+      byId("alarm").dataset.active = String(readings.alert_active);
+      const now = new Date();
+      byId("last-seen").textContent = "Останнє оновлення " + now.toLocaleTimeString("uk-UA");
+      points.push({ ...readings, time: now.getTime() });
+      if (points.length > 30) points.shift();
+      renderChart();
+      showStatus(true);
+    } catch {
+      for (const id of ["temperature", "humidity", "light", "limit"]) byId(id).textContent = "—";
+      byId("alert").textContent = "LED —";
+      byId("alarm").dataset.active = "false";
+      if (points.length && !points[points.length - 1].offline) {
+        points.push({ time: Date.now(), offline: true });
+        if (points.length > 30) points.shift();
+        renderChart();
+      }
+      showStatus(false);
+    } finally {
+      clearTimeout(timeout);
+      setTimeout(refresh, 2200);
+    }
+  }
+  refresh();
+</script>
+</body>
+</html>
