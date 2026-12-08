@@ -30,6 +30,10 @@ python3 tools/connect_wifi.py /dev/cu.usbserial-A5069RR4 --access-point
 
 Відсоток освітлення використовує пробну відносну шкалу. Відтворюваність її калібрування на модулі ще потрібно перевірити.
 
+## Тестування
+
+[Чекліст](docs/qa-checklist.md) і [ручні тест-кейси](docs/qa-plan.md) описують перевірки на стенді. [Розбір BLE EIO](docs/ble-eio.md) зберігає фактичні спостереження та спосіб повторити перевірку.
+
 ## Діагностика
 
 - [`diagnostics/`](diagnostics/) містить окремі скрипти для перевірки OLED, DHT11, фоторезистора й кнопки. Наприклад, `mpremote connect /dev/cu.usbserial-A5069RR4 resume run diagnostics/scan_i2c.py` запускає сканування I²C.
