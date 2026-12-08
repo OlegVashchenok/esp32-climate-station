@@ -32,7 +32,6 @@ python3 tools/connect_wifi.py /dev/cu.usbserial-A5069RR4 --access-point
 
 ## Діагностика
 
-- `firmware/scan_i2c.py` і `firmware/debug_dht11.py` перевіряють зв’язок з OLED та імпульси DHT11.
-- `firmware/test_light.py` і `firmware/test_button.py` перевіряють аналоговий сигнал та натискання.
+- [`diagnostics/`](diagnostics/) містить окремі скрипти для перевірки OLED, DHT11, фоторезистора й кнопки. Наприклад, `mpremote connect /dev/cu.usbserial-A5069RR4 resume run diagnostics/scan_i2c.py` запускає сканування I²C.
 - `tools/connect_wifi.py` без `--access-point` перевіряє підключення ESP32 до домашнього роутера. Доступ до ESP32 через TP-Link ще не підтверджений.
-- BLE запускається окремо через `mpremote connect /dev/cu.usbserial-A5069RR4 mount firmware run firmware/test_ble.py`. Для чистого запуску BLE виконай команду без `resume`.
+- BLE запускається окремо через `mpremote connect /dev/cu.usbserial-A5069RR4 mount firmware run diagnostics/test_ble.py`. `mount firmware` дає тесту доступ до коду станції. Для чистого запуску BLE виконай команду без `resume`.

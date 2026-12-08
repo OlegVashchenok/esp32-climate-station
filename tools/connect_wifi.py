@@ -35,7 +35,7 @@ def main():
         ).encode()
         device_args = ["mount", str(project / "firmware"), "run", "/dev/stdin"]
     else:
-        firmware = (project / "firmware" / "test_wifi.py").read_bytes()
+        firmware = (project / "diagnostics" / "test_wifi.py").read_bytes()
         command = (
             f"\ntest_connection({ssid.encode()!r}.decode(), {password.encode()!r}.decode(), "
             f"disable_power_save={args.no_power_save!r})\n"
